@@ -57,6 +57,14 @@ music daemon            # start mpv daemon (needed for controls)
 music dl <URL> [FolderName]   # download mp3(s) from YouTube / YouTube Music
 ```
 
+### Download options
+
+```bash
+music dl --format m4a <URL> [FolderName]   # mp3 (default) | m4a | alac | wav
+```
+
+See `mcp/README.md` for the Claude connector that syncs YouTube Music likes to the Music app / iPod.
+
 ### Play
 
 ```bash
