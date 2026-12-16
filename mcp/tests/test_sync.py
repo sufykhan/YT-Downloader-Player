@@ -39,7 +39,7 @@ def env(tmp_path):
     return likes, fake_download, FakeMusic(), tmp_path / "state"
 
 
-def run(env, **kw):
+def run(env, **kw):  # noqa
     likes, dl, music, sd = env
     return sync.sync_likes(fetch=lambda: likes, download=dl, music=music, state_dir=sd, **kw)
 
@@ -140,3 +140,112 @@ def test_downloader_uses_music_dl_with_format(tmp_path, monkeypatch):
     assert r["ok"] and r["files"][0]["artist"] == "Band"
     with pytest.raises(ValueError):
         downloader.download("http://u", "ogg", run=fake)
+
+
+# ---- search / duplicate handling -------------------------------------------------------------
+
+from yt_likes_sync import dedupe, search, state  # noqa: E402
+
+
+def vid(n):  # 11-char ids like YouTube's
+    return f"abcdefghi{n:02d}"
+
+
+def mk(base, folder, title, v, ext="mp3"):
+    d = base / folder
+    d.mkdir(parents=True, exist_ok=True)
+    p = d / f"{title} [{v}].{ext}"
+    p.write_text("x")
+    return p
+
+
+def fake_dl_factory(calls):
+    def dl(url, fmt="mp3"):
+        calls.append(url)
+        v = url.split("=")[-1].split("/")[-1]
+        p = Path(__import__("os").environ["MUSIC_MANAGER_BASE"]) / "YT Music Likes" / f"Kaun Mera [{v}].mp3"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text("x")
+        return {"ok": True, "log": "", "files": [{"id": v, "title": "Kaun Mera", "artist": "Singer", "album": "", "path": str(p)}]}
+    return dl
+
+
+def test_video_id_parsing():
+    for u in ("https://music.youtube.com/watch?v=abcdefghi00&list=LM", "https://youtu.be/abcdefghi00", "abcdefghi00"):
+        assert dedupe.video_id(u) == "abcdefghi00"
+    assert dedupe.video_id("https://www.youtube.com/playlist?list=PLxyz") is None
+
+
+def test_fuzzy_search_ranks_likes_and_flags_owned(tmp_path, monkeypatch):
+    monkeypatch.setenv("MUSIC_MANAGER_BASE", str(tmp_path / "base"))
+    mk(tmp_path / "base", "Old", "Kaun Mera Hai Dulara", vid(1))
+    likes_ = [{"id": vid(1), "title": "Kaun Mera Hai Dulara (Official Video)", "artist": "Singer"},
+              {"id": vid(2), "title": "Totally Different Song", "artist": "X"}]
+    st = state.State(tmp_path / "s.json")
+    r = search.search_songs("kaun mera dulara", st, fetch=lambda: likes_,
+                            yt_search=lambda q, n: [{"id": vid(3), "title": "Kaun Mera Hai Dulara Live", "artist": "Y"}])
+    assert [x["id"] for x in r["in_your_likes"]] == [vid(1)]
+    assert r["in_your_likes"][0]["already_have"] is True and r["in_your_likes"][0]["url"].endswith(vid(1))
+    assert r["youtube_music"][0]["already_have"] is False
+
+
+def test_search_survives_failures(tmp_path):
+    st = state.State(tmp_path / "s.json")
+
+    def boom():
+        raise RuntimeError("no login")
+    r = search.search_songs("x", st, fetch=boom, yt_search=lambda q, n: [{"id": vid(4), "title": "x", "artist": ""}])
+    assert r["youtube_music"] and r["warnings"]
+
+
+def test_download_skips_if_already_on_disk_then_force(tmp_path, monkeypatch):
+    base = tmp_path / "base"
+    monkeypatch.setenv("MUSIC_MANAGER_BASE", str(base))
+    mk(base, "Playlist A", "Song", vid(5))                      # downloaded earlier with plain `music dl`
+    calls = []
+    kw = dict(music=FakeMusic(), download=fake_dl_factory(calls), state_dir=tmp_path / "st", base=base)
+    r = sync.download_song(f"https://music.youtube.com/watch?v={vid(5)}", **kw)
+    assert r["skipped"] == "already downloaded" and not calls
+    r = sync.download_song(f"https://music.youtube.com/watch?v={vid(6)}", **kw)   # new song
+    assert r["ok"] and r["downloaded"]["id"] == vid(6) and r["imported_to_music"] == 1 and len(calls) == 1
+    assert sync.download_song(f"https://youtu.be/{vid(6)}", **kw)["skipped"]       # now in state too
+    assert sync.untagged(state_dir=tmp_path / "st")[0]["id"] == vid(6)             # taggable right away
+    assert sync.download_song(f"https://youtu.be/{vid(6)}", force=True, **kw)["ok"] and len(calls) == 2
+    assert sync.find_duplicates(tmp_path / "st", base)["exact"] == []   # force didn't leave a second copy
+
+
+def test_sync_adopts_file_already_on_disk_instead_of_redownloading(tmp_path, monkeypatch):
+    base = tmp_path / "base"
+    monkeypatch.setenv("MUSIC_MANAGER_BASE", str(base))
+    p = mk(base, "Old", "Song", vid(7))
+    calls = []
+    r = sync.sync_likes(fetch=lambda: [{"id": vid(7), "title": "Song", "artist": "A"}], download=fake_dl_factory(calls),
+                        music=FakeMusic(), state_dir=tmp_path / "st", first_run_limit=5)
+    assert not calls and r["already_on_disk_adopted"] == 1 and r["imported_to_music"] == 1
+    assert json.load(open(tmp_path / "st/state.json"))["tracks"][vid(7)]["path"] == str(p)
+
+
+def test_find_and_remove_duplicates(tmp_path, monkeypatch):
+    base, trash = tmp_path / "base", tmp_path / "trash"
+    monkeypatch.setenv("MUSIC_MANAGER_BASE", str(base))
+    a, b = mk(base, "A", "Song", vid(8)), mk(base, "B", "Song", vid(8))
+    lib = mk(base, "Media/Artist", "Song", vid(8))                # Music app's own copy: must be ignored
+    other = mk(base, "A", "Other", vid(9))
+    assert sync.find_duplicates(tmp_path / "st", base)["exact"][0]["remove"] == [str(b)]
+    pre = sync.remove_duplicates(True, tmp_path / "st", base, trash)
+    assert pre["would_remove"] == [str(b)] and b.exists()          # preview touches nothing
+    done = sync.remove_duplicates(False, tmp_path / "st", base, trash)
+    assert not b.exists() and (trash / b.name).exists()            # recoverable, in Trash
+    assert a.exists() and lib.exists() and other.exists()
+    assert sync.find_duplicates(tmp_path / "st", base)["exact"] == [] and done["kept"] == [str(a)]
+
+
+def test_possible_duplicates_reported_not_deleted(tmp_path, monkeypatch):
+    monkeypatch.setenv("MUSIC_MANAGER_BASE", str(tmp_path / "base"))
+    likes_ = [{"id": vid(10), "title": "Kaun Mera (Official Video)", "artist": "S"},
+              {"id": vid(11), "title": "Kaun Mera (Lyrics)", "artist": "S"}]
+    sync.sync_likes(fetch=lambda: likes_, download=lambda u, f="mp3": {"ok": True, "log": "", "files": [
+        {"id": u[-11:], "title": "Kaun Mera", "artist": "S", "album": "", "path": str(tmp_path / (u[-11:] + ".mp3"))}]},
+        music=FakeMusic(), state_dir=tmp_path / "st", first_run_limit=5)
+    d = sync.find_duplicates(tmp_path / "st", tmp_path / "base")
+    assert len(d["possible"]) == 1 and set(d["possible"][0]["ids"]) == {vid(10), vid(11)}

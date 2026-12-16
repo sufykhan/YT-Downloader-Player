@@ -26,11 +26,34 @@ class TagItem(BaseModel):
 
 
 @mcp.tool()
-def download_url(url: str, format: str = "mp3") -> dict:
-    """Send a URL (video or playlist) to the existing downloader app. format: mp3, m4a (AAC), alac or wav.
-    Plain download only: no like-tracking, no Music import (use sync_likes for that)."""
-    res = downloader.download(url, format)
-    return {"ok": res["ok"], "files": [f["path"] for f in res["files"]], "log": res["log"]}
+def search_songs(query: str, limit: int = 8) -> dict:
+    """Fuzzy-search a song by name, in your YouTube Music likes first and then YouTube Music.
+    Works with any script; if the query is e.g. Devanagari and finds nothing, retry with a romanized
+    spelling (e.g. 'kaun mera hai dulara'). Each result has a url and already_have. Show the candidates to
+    the user if the best match is not obvious, then pass the chosen url to download_url."""
+    return sync.search_songs(query, limit)
+
+
+@mcp.tool()
+def download_url(url: str, format: str = "mp3", force: bool = False, import_to_music: bool = True) -> dict:
+    """Download one song URL via the existing downloader app (format: mp3, m4a/AAC, alac, wav).
+    Checks first whether it is already downloaded and skips it unless force=true. After a new song,
+    tag it (untagged_tracks -> tag_tracks). A playlist URL is passed through without those checks."""
+    return sync.download_song(url, format, force, import_to_music)
+
+
+@mcp.tool()
+def find_duplicates() -> dict:
+    """Re-verify the library: 'exact' = the same video stored more than once on disk; 'possible' = same
+    title+artist under different videos (e.g. audio vs lyric video; report only, your decision)."""
+    return sync.find_duplicates()
+
+
+@mcp.tool()
+def remove_duplicates(dry_run: bool = True) -> dict:
+    """Move extra exact copies to the Trash (recoverable). Defaults to a preview: show the user the list
+    and only call with dry_run=false after they agree. Never touches the Music app's own library files."""
+    return sync.remove_duplicates(dry_run)
 
 
 @mcp.tool()
