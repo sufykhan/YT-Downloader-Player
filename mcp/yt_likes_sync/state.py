@@ -16,7 +16,7 @@ def now() -> str:
 
 
 def _fresh() -> dict:
-    return {"version": 1, "first_run_done": False, "last_run": None, "seen": {}, "tracks": {}}
+    return {"version": 1, "first_run_done": False, "last_run": None, "seen": {}, "tracks": {}, "media": {}}
 
 
 class State:

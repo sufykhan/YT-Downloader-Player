@@ -13,7 +13,8 @@ PLAYLIST_FOLDER = "YT Likes"        # folder playlist inside the Music app
 SONG_FORMATS = ("mp3", "m4a", "alac", "wav", "flac", "opus", "ogg")  # tagged, tracked, imported into Music
 OTHER_FORMATS = ("m4b", "mp4", "mkv", "webm")  # audiobook + video: downloaded and duplicate-checked only
 FORMATS = SONG_FORMATS + OTHER_FORMATS
-ALIASES = {"aac": "m4a", "vorbis": "ogg"}
+# Apple's Podcasts app takes no local files, so a "podcast" is an audiobook (Books keeps your place in it)
+ALIASES = {"aac": "m4a", "vorbis": "ogg", "audiobook": "m4b", "podcast": "m4b"}
 NANO_FORMATS = ("mp3", "m4a", "alac", "wav", "m4b", "mp4")  # the nano 7 can't play flac/opus/ogg/mkv/webm
 
 

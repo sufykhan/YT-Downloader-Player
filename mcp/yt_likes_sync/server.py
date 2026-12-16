@@ -14,7 +14,7 @@ mcp = FastMCP(
         "own knowledge of the song -> tag_tracks -> build_playlists. Use shuffle_playlist for shuffled mixes.\n"
         "Requests to download something: if the user names a song, call search_songs, then download_url. "
         "Map their words to a format: 'video' / 'watch' -> mp4 (add max_height 480 for the iPod); "
-        "'audiobook' / 'book' -> m4b; 'lossless' / 'FLAC' -> flac; no format words -> mp3. Do not default to "
+        "'audiobook' / 'book' / 'podcast' -> m4b; 'lossless' / 'FLAC' -> flac; no format words -> mp3. Do not default to "
         "mp3 when they said video. If search_songs returns several close matches (e.g. studio vs live vs lyric "
         "video) or the best match is unclear, list them and ask before downloading; if one is clearly right, "
         "just download it. If the result says already downloaded, tell the user instead of forcing. If a "
@@ -48,8 +48,9 @@ def download_url(url: str, format: str = "mp3", force: bool = False, import_to_m
     ogg; audiobook m4b; video mp4 (H.264, plays on Apple devices), mkv, webm. max_height caps video
     resolution (e.g. 480). The iPod nano plays mp3/m4a/alac/wav/m4b/mp4 only. Skips what is already
     downloaded in that kind (audio/video/audiobook) unless force=true. New songs are imported into
-    Music and need tags (untagged_tracks -> tag_tracks); video, audiobook and playlist URLs are only
-    downloaded."""
+    Music and need tags (untagged_tracks -> tag_tracks). mp4 is imported into the TV app as a Movie, m4b
+    (also 'audiobook' or 'podcast') into Books; the Podcasts app can't take local files. Set
+    import_to_music=false to skip any import."""
     return sync.download_song(url, format, force, import_to_music, max_height=max_height or None)
 
 
