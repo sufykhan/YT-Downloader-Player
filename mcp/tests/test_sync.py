@@ -342,3 +342,57 @@ def test_ipod_fit_shrinks_large_video_and_removes_unconvertible(tmp_path):
     assert out == "720,406,30/1"
     bad = tmp_path / "bad.mp4"; bad.write_text("not a video")
     assert subprocess.run(["bash", str(script), str(bad)]).returncode != 0 and not bad.exists()
+
+
+# ---- import into TV / Books -------------------------------------------------------------------
+
+from yt_likes_sync import apple_apps  # noqa: E402
+
+real_add_to_tv = apple_apps.add_to_tv
+
+
+def fake_download(tmp_path, ext):
+    def dl(url, fmt, **kw):
+        p = tmp_path / f"Clip [{vid(30)}].{ext}"
+        p.write_text("data")
+        return {"ok": True, "files": [{"id": vid(30), "path": str(p)}], "log": ""}
+    return dl
+
+
+def test_mp4_moves_to_tv_and_is_not_downloaded_again(tmp_path):
+    lib = tmp_path / "tv" / "Clip.mp4"
+    lib.parent.mkdir()
+
+    def fake_osascript(cmd, **kw):
+        lib.write_bytes(Path(cmd[-1]).read_bytes())
+        return subprocess.CompletedProcess(cmd, 0, stdout=f"{lib}\n", stderr="")
+    kw = dict(download=fake_download(tmp_path, "mp4"), state_dir=tmp_path / "st", base=tmp_path / "none",
+              to_tv=lambda p: real_add_to_tv(p, run=fake_osascript))
+    r = sync.download_song(f"https://youtu.be/{vid(30)}", "mp4", **kw)
+    assert r["files"] == [str(lib)] and r["imported"] == 1 and not list(tmp_path.glob("*.mp4"))
+    assert sync.download_song(f"https://youtu.be/{vid(30)}", "mp4", **kw)["paths"] == [str(lib)]
+
+
+@pytest.mark.parametrize("fmt", ["m4b", "audiobook", "podcast"])
+def test_audiobook_and_podcast_go_to_books(tmp_path, fmt):
+    opened = []
+    r = sync.download_song(f"https://youtu.be/{vid(30)}", fmt, download=fake_download(tmp_path, "m4b"),
+                           state_dir=tmp_path / "st", base=tmp_path / "none",
+                           to_books=lambda p: opened.append(p) or p)
+    assert opened == r["files"] and Path(opened[0]).exists() and r["imported"] == 1
+
+
+def test_failed_tv_import_keeps_the_download(tmp_path):
+    def boom(cmd, **kw):
+        return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="not allowed")
+    r = sync.download_song(f"https://youtu.be/{vid(30)}", "mp4", download=fake_download(tmp_path, "mp4"),
+                           state_dir=tmp_path / "st", base=tmp_path / "none",
+                           to_tv=lambda p: real_add_to_tv(p, run=boom))
+    assert r["imported"] == 0 and Path(r["files"][0]).exists() and "not imported" in r["warnings"][0]
+
+
+@pytest.fixture(autouse=True)
+def no_real_apple_apps(monkeypatch):
+    """No test may import into the real TV or Books library."""
+    monkeypatch.setattr(apple_apps, "add_to_tv", lambda p, **kw: p)
+    monkeypatch.setattr(apple_apps, "add_to_books", lambda p, **kw: p)

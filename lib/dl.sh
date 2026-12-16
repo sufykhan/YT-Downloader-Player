@@ -60,7 +60,12 @@ dl_cmd() {
   case "$KIND" in
     audio)
       args+=(-x --audio-format "$FORMAT" --audio-quality 0)
-      case "$FORMAT" in mp3|m4a|alac) args+=(--embed-thumbnail --convert-thumbnails jpg) ;; esac ;;
+      case "$FORMAT" in mp3|m4a|alac) args+=(--embed-thumbnail --convert-thumbnails jpg) ;; esac
+      # ogg needs libvorbis, which Homebrew ships only in the keg-only ffmpeg-full
+      if [ "$FORMAT" = "vorbis" ]; then
+        local FULL="${HOMEBREW_PREFIX:-/opt/homebrew}/opt/ffmpeg-full/bin"
+        [ -x "$FULL/ffmpeg" ] && args+=(--ffmpeg-location "$FULL")
+      fi ;;
     audiobook)  # an m4b is an m4a with the audiobook extension; renamed after download
       args+=(-x --audio-format m4a --audio-quality 0 --embed-chapters) ;;
     video)

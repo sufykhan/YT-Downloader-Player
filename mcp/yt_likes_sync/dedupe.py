@@ -60,6 +60,8 @@ def have(st, vid: str, base: Path | None = None, kind: str | None = None) -> lis
     if t and t.get("path") and Path(t["path"]).exists():
         paths.append(t["path"])
     paths += [str(p) for p in scan_disk(base).get(vid, []) if str(p) not in paths]
+    # videos moved into the TV library lose the [id] in their name, so their paths are recorded in state
+    paths += [p for p in st.data["media"].get(vid, []) if Path(p).exists() and p not in paths]
     return [p for p in paths if not kind or config.kind_of(Path(p).suffix) == kind]
 
 

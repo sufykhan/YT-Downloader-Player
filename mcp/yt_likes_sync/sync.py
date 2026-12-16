@@ -1,9 +1,10 @@
 """Core operations behind the MCP tools (also driven by the CLI for scheduled runs)."""
 from __future__ import annotations
 
+import subprocess
 from pathlib import Path
 
-from . import config, dedupe, downloader, likes, playlists, search, state, tags
+from . import apple_apps, config, dedupe, downloader, likes, playlists, search, state, tags
 from .music_app import MusicApp
 
 MAX_PER_RUN = 100
@@ -194,10 +195,11 @@ def status(state_dir=None) -> dict:
 
 
 def download_song(url: str, fmt="mp3", force=False, import_to_music=True, music: MusicApp | None = None,
-                  download=None, state_dir=None, base=None, max_height=None) -> dict:
+                  download=None, state_dir=None, base=None, max_height=None,
+                  to_tv=None, to_books=None) -> dict:
     """One URL. Duplicate-checked (per kind: owning the mp3 doesn't block downloading the video).
     Songs (mp3, m4a, ...) are then registered so they can be tagged, and imported into Music.
-    Video, audiobook and playlist URLs are downloaded and checked but not tagged or imported."""
+    mp4 goes into the TV app as a Movie and m4b into Books; neither is tagged."""
     fmt = config.ALIASES.get(fmt.lower(), fmt.lower())
     if fmt not in config.FORMATS:
         raise ValueError(f"format must be one of {config.FORMATS}")
@@ -217,9 +219,26 @@ def download_song(url: str, fmt="mp3", force=False, import_to_music=True, music:
                         "hint": "Pass force=true to download again."}
     if not vid or fmt not in config.SONG_FORMATS:
         res = fetch(url)
-        out = {"ok": res["ok"], "files": [f["path"] for f in res["files"]], "log": res["log"], "warnings": extra}
-        out["note"] = ("Downloaded as-is: video, audiobook and playlist downloads are not tagged or imported into "
-                       "Music (open m4b in Books, mp4 in Music/TV).")
+        files, imported = [], 0
+        add = {"mp4": to_tv or apple_apps.add_to_tv, "m4b": to_books or apple_apps.add_to_books}.get(fmt)
+        for f in res["files"]:
+            path = f["path"]
+            if add and import_to_music:
+                try:
+                    path = add(path)
+                    imported += 1
+                except (RuntimeError, OSError, subprocess.TimeoutExpired) as ex:
+                    _warn(extra, f"Saved to {path} but not imported: {ex}")
+            files.append(path)
+            if f.get("id"):
+                with state.locked(state_dir) as st:
+                    known = st.data["media"].setdefault(f["id"], [])
+                    if path not in known:
+                        known.append(path)
+                        st.save()
+        out = {"ok": res["ok"], "files": files, "imported": imported, "log": res["log"], "warnings": extra}
+        out["note"] = ("Not tagged. mp4 is imported into the TV app (Movies), m4b into Books (Audiobooks); "
+                       "other formats and playlists of songs stay as files.")
         return out
     music = music or MusicApp()
     with state.locked(state_dir) as st:

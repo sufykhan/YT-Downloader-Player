@@ -47,3 +47,5 @@ refreshed in place, so your Finder ticks survive rebuilds. (The Music app's scri
 ones rebuilt from the tags; you can still make your own smart playlist on Grouping/Genre.)
 
 State lives in `~/.local/share/music_manager/yt_likes/state.json`. Tests: `pip install pytest && pytest mcp/tests` (needs ffmpeg).
+
+**Where downloads go.** `mp4` is imported into the TV app as a Movie (the downloaded copy is removed once TV holds an identical one). `m4b` opens in Books. `podcast` is treated as `m4b`, because the Podcasts app cannot import local files. `import_to_music=false` skips the import.
