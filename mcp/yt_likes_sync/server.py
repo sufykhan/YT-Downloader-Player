@@ -12,6 +12,13 @@ mcp = FastMCP(
         "Moves YouTube Music likes into the Mac's Music app so Finder can sync them to an iPod nano 7.\n"
         "Typical flow: sync_likes -> untagged_tracks -> YOU pick a genre and mood for each track from your "
         "own knowledge of the song -> tag_tracks -> build_playlists. Use shuffle_playlist for shuffled mixes.\n"
+        "Requests to download something: if the user names a song, call search_songs, then download_url. "
+        "Map their words to a format: 'video' / 'watch' -> mp4 (add max_height 480 for the iPod); "
+        "'audiobook' / 'book' -> m4b; 'lossless' / 'FLAC' -> flac; no format words -> mp3. Do not default to "
+        "mp3 when they said video. If search_songs returns several close matches (e.g. studio vs live vs lyric "
+        "video) or the best match is unclear, list them and ask before downloading; if one is clearly right, "
+        "just download it. If the result says already downloaded, tell the user instead of forcing. If a "
+        "search finds nothing for a non-music video, ask for the link.\n"
         "Moods: use a small consistent set (e.g. Chill, Happy, Energetic, Focus, Workout, Party, Romantic, "
         "Melancholy, Dark, Nostalgic) so playlists stay few. Genres: broad ones (Pop, Hip-Hop, Rock, "
         "Electronic, R&B, Indie, Bollywood, Classical...). Prefer a dry_run first on the very first sync."
@@ -35,11 +42,15 @@ def search_songs(query: str, limit: int = 8) -> dict:
 
 
 @mcp.tool()
-def download_url(url: str, format: str = "mp3", force: bool = False, import_to_music: bool = True) -> dict:
-    """Download one song URL via the existing downloader app (format: mp3, m4a/AAC, alac, wav).
-    Checks first whether it is already downloaded and skips it unless force=true. After a new song,
-    tag it (untagged_tracks -> tag_tracks). A playlist URL is passed through without those checks."""
-    return sync.download_song(url, format, force, import_to_music)
+def download_url(url: str, format: str = "mp3", force: bool = False, import_to_music: bool = True,
+                 max_height: int = 0) -> dict:
+    """Download a URL via the existing downloader app. Formats: audio mp3, m4a (AAC), alac, wav, flac, opus,
+    ogg; audiobook m4b; video mp4 (H.264, plays on Apple devices), mkv, webm. max_height caps video
+    resolution (e.g. 480). The iPod nano plays mp3/m4a/alac/wav/m4b/mp4 only. Skips what is already
+    downloaded in that kind (audio/video/audiobook) unless force=true. New songs are imported into
+    Music and need tags (untagged_tracks -> tag_tracks); video, audiobook and playlist URLs are only
+    downloaded."""
+    return sync.download_song(url, format, force, import_to_music, max_height=max_height or None)
 
 
 @mcp.tool()

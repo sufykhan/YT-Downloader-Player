@@ -3,8 +3,11 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from mutagen.flac import FLAC
 from mutagen.id3 import ID3, ID3NoHeaderError, TCON, TIT1, TXXX
 from mutagen.mp4 import MP4
+from mutagen.oggopus import OggOpus
+from mutagen.oggvorbis import OggVorbis
 
 
 def write_tags(path: str, genre: str | None, mood: str | None) -> bool:
@@ -32,6 +35,15 @@ def write_tags(path: str, genre: str | None, mood: str | None) -> bool:
         if mood:
             f["\xa9grp"] = [mood]
             f["----:com.apple.iTunes:MOOD"] = [mood.encode()]
+        f.save()
+        return True
+    if ext in (".flac", ".opus", ".ogg"):
+        f = {".flac": FLAC, ".opus": OggOpus, ".ogg": OggVorbis}[ext](p)
+        if genre:
+            f["genre"] = [genre]
+        if mood:
+            f["grouping"] = [mood]
+            f["mood"] = [mood]
         f.save()
         return True
     return False

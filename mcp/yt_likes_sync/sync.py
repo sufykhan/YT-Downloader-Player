@@ -55,6 +55,9 @@ def _import_pending(st, music, warnings) -> int:
 def sync_likes(*, dry_run=False, first_run_limit=40, fmt="mp3", import_to_music=True,
                max_per_run=MAX_PER_RUN, music: MusicApp | None = None, fetch=None,
                download=None, state_dir=None) -> dict:
+    fmt = config.ALIASES.get(fmt.lower(), fmt.lower())
+    if fmt not in config.SONG_FORMATS:
+        raise ValueError(f"sync_likes needs an audio format {config.SONG_FORMATS}; use download_url for video/audiobook")
     music = music or MusicApp()
     with state.locked(state_dir) as st:
         warnings: list[str] = []
@@ -191,35 +194,47 @@ def status(state_dir=None) -> dict:
 
 
 def download_song(url: str, fmt="mp3", force=False, import_to_music=True, music: MusicApp | None = None,
-                  download=None, state_dir=None, base=None) -> dict:
-    """One URL. A single video is duplicate-checked, downloaded, registered (taggable) and imported;
-    a playlist URL is just handed to the downloader."""
-    vid = dedupe.video_id(url)
-    if not vid:
-        res = (download or downloader.download)(url, fmt)
-        return {"ok": res["ok"], "files": [f["path"] for f in res["files"]], "log": res["log"],
-                "note": "Playlist/other URL: downloaded as-is, not duplicate-checked or imported."}
-    music = music or MusicApp()
-    with state.locked(state_dir) as st:
-        warnings: list[str] = []
-        if not force:
-            have = dedupe.have(st, vid, base)
+                  download=None, state_dir=None, base=None, max_height=None) -> dict:
+    """One URL. Duplicate-checked (per kind: owning the mp3 doesn't block downloading the video).
+    Songs (mp3, m4a, ...) are then registered so they can be tagged, and imported into Music.
+    Video, audiobook and playlist URLs are downloaded and checked but not tagged or imported."""
+    fmt = config.ALIASES.get(fmt.lower(), fmt.lower())
+    if fmt not in config.FORMATS:
+        raise ValueError(f"format must be one of {config.FORMATS}")
+    kind, vid = config.kind_of(fmt), dedupe.video_id(url)
+    dl = download or downloader.download
+
+    def fetch(u):
+        return dl(u, fmt, max_height=max_height) if (max_height and download is None) else dl(u, fmt)
+
+    extra = [] if fmt in config.NANO_FORMATS else [f"The iPod nano can't play .{fmt}; use mp3/m4a (audio) or mp4 (video) for it."]
+    if vid and not force:
+        with state.locked(state_dir) as st:
+            have = dedupe.have(st, vid, base, kind)
             if have:
-                return {"ok": True, "skipped": "already downloaded", "paths": have,
+                return {"ok": True, "skipped": f"already downloaded ({kind})", "paths": have,
                         "in_music_app": bool((st.tracks.get(vid) or {}).get("music_pid")),
                         "hint": "Pass force=true to download again."}
+    if not vid or fmt not in config.SONG_FORMATS:
+        res = fetch(url)
+        out = {"ok": res["ok"], "files": [f["path"] for f in res["files"]], "log": res["log"], "warnings": extra}
+        out["note"] = ("Downloaded as-is: video, audiobook and playlist downloads are not tagged or imported into "
+                       "Music (open m4b in Books, mp4 in Music/TV).")
+        return out
+    music = music or MusicApp()
+    with state.locked(state_dir) as st:
+        warnings: list[str] = list(extra)
         e = {"id": vid, "title": "", "artist": ""}
         if force:
             st.tracks.pop(vid, None)
-        kind, info = _ingest(st, e, fmt, download, base if not force else Path("/nonexistent"))
-        if kind == "failed":
+        kind_, info = _ingest(st, e, fmt, download, base if not force else Path("/nonexistent"))
+        if kind_ == "failed":
             return {"ok": False, "log": info["log"]}
         st.seen[vid] = "manual"  # so a later likes sync won't fetch it again
         st.save()
         imported = _import_pending(st, music, warnings) if import_to_music else 0
         t = st.tracks[vid]
-        near = [x["id"] for x in dedupe.possible_duplicates(st) if vid in x["ids"]]
-        if near:
+        if [x for x in dedupe.possible_duplicates(st) if vid in x["ids"]]:
             _warn(warnings, "Same title+artist already exists under another video id; run find_duplicates.")
         return {"ok": True, "downloaded": {"id": vid, "title": t["title"], "artist": t["artist"], "path": t["path"]},
                 "imported_to_music": imported, "needs_tags": True, "warnings": warnings}
