@@ -61,7 +61,7 @@ music dl <URL> [FolderName]   # download mp3(s) from YouTube / YouTube Music
 
 ```bash
 music dl --format m4a <URL> [FolderName]   # audio: mp3 (default) m4a alac wav flac opus ogg
-music dl --format mp4 --max-height 480 <URL>   # video: mp4 mkv webm; audiobook: m4b
+music dl --format mp4 <URL>   # video: mp4 (fitted to iPod nano 7: max 720x576) mkv webm; audiobook: m4b
 ```
 
 See `mcp/README.md` for the Claude connector that syncs YouTube Music likes to the Music app / iPod.
