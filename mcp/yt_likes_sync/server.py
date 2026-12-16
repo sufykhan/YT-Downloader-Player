@@ -35,11 +35,15 @@ def search_songs(query: str, limit: int = 8) -> dict:
 
 
 @mcp.tool()
-def download_url(url: str, format: str = "mp3", force: bool = False, import_to_music: bool = True) -> dict:
-    """Download one song URL via the existing downloader app (format: mp3, m4a/AAC, alac, wav).
-    Checks first whether it is already downloaded and skips it unless force=true. After a new song,
-    tag it (untagged_tracks -> tag_tracks). A playlist URL is passed through without those checks."""
-    return sync.download_song(url, format, force, import_to_music)
+def download_url(url: str, format: str = "mp3", force: bool = False, import_to_music: bool = True,
+                 max_height: int = 0) -> dict:
+    """Download a URL via the existing downloader app. Formats: audio mp3, m4a (AAC), alac, wav, flac, opus,
+    ogg; audiobook m4b; video mp4 (H.264, plays on Apple devices), mkv, webm. max_height caps video
+    resolution (e.g. 480). The iPod nano plays mp3/m4a/alac/wav/m4b/mp4 only. Skips what is already
+    downloaded in that kind (audio/video/audiobook) unless force=true. New songs are imported into
+    Music and need tags (untagged_tracks -> tag_tracks); video, audiobook and playlist URLs are only
+    downloaded."""
+    return sync.download_song(url, format, force, import_to_music, max_height=max_height or None)
 
 
 @mcp.tool()

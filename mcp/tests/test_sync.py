@@ -139,7 +139,7 @@ def test_downloader_uses_music_dl_with_format(tmp_path, monkeypatch):
     assert seen["cmd"][:5] == ["/bin/music", "dl", "--format", "m4a", "--manifest"]
     assert r["ok"] and r["files"][0]["artist"] == "Band"
     with pytest.raises(ValueError):
-        downloader.download("http://u", "ogg", run=fake)
+        downloader.download("http://u", "avi", run=fake)
 
 
 # ---- search / duplicate handling -------------------------------------------------------------
@@ -205,7 +205,7 @@ def test_download_skips_if_already_on_disk_then_force(tmp_path, monkeypatch):
     calls = []
     kw = dict(music=FakeMusic(), download=fake_dl_factory(calls), state_dir=tmp_path / "st", base=base)
     r = sync.download_song(f"https://music.youtube.com/watch?v={vid(5)}", **kw)
-    assert r["skipped"] == "already downloaded" and not calls
+    assert r["skipped"] == "already downloaded (audio)" and not calls
     r = sync.download_song(f"https://music.youtube.com/watch?v={vid(6)}", **kw)   # new song
     assert r["ok"] and r["downloaded"]["id"] == vid(6) and r["imported_to_music"] == 1 and len(calls) == 1
     assert sync.download_song(f"https://youtu.be/{vid(6)}", **kw)["skipped"]       # now in state too
@@ -249,3 +249,80 @@ def test_possible_duplicates_reported_not_deleted(tmp_path, monkeypatch):
         music=FakeMusic(), state_dir=tmp_path / "st", first_run_limit=5)
     d = sync.find_duplicates(tmp_path / "st", tmp_path / "base")
     assert len(d["possible"]) == 1 and set(d["possible"][0]["ids"]) == {vid(10), vid(11)}
+
+
+# ---- formats: audio / audiobook / video ---------------------------------------------------------
+
+from yt_likes_sync import config, tags  # noqa: E402
+
+
+def test_kind_and_aliases():
+    assert [config.kind_of(x) for x in ("mp3", ".mp4", "m4b", "flac", "mkv")] == ["audio", "video", "audiobook", "audio", "video"]
+    assert config.ALIASES["aac"] == "m4a"
+
+
+def test_video_not_blocked_by_owning_the_mp3_and_not_a_duplicate(tmp_path, monkeypatch):
+    base = tmp_path / "base"
+    monkeypatch.setenv("MUSIC_MANAGER_BASE", str(base))
+    mp3 = mk(base, "Songs", "Song", vid(12), "mp3")
+    calls = []
+
+    def dl(url, fmt="mp3", **kw):
+        calls.append((fmt, kw))
+        p = mk(base, "Vids", "Song", vid(12), "mp4")
+        return {"ok": True, "log": "", "files": [{"id": vid(12), "title": "Song", "artist": "", "album": "", "path": str(p)}]}
+    kw = dict(music=FakeMusic(), download=dl, state_dir=tmp_path / "st", base=base)
+    r = sync.download_song(f"https://youtu.be/{vid(12)}", "mp4", **kw)
+    assert r["ok"] and len(calls) == 1 and "skipped" not in r and r["files"][0].endswith(".mp4")
+    assert "imported_to_music" not in r and not kw["music"].imported            # video: not tagged/imported
+    assert sync.download_song(f"https://youtu.be/{vid(12)}", "mp4", **kw)["skipped"].endswith("(video)")
+    assert sync.find_duplicates(tmp_path / "st", base)["exact"] == [] and mp3.exists()   # mp3+mp4 aren't dupes
+
+
+def test_two_videos_same_id_are_duplicates(tmp_path, monkeypatch):
+    base = tmp_path / "base"
+    monkeypatch.setenv("MUSIC_MANAGER_BASE", str(base))
+    mk(base, "A", "S", vid(13), "mp4"); b = mk(base, "B", "S", vid(13), "mp4"); mk(base, "A", "S", vid(13), "mp3")
+    ex = sync.find_duplicates(tmp_path / "st", base)["exact"]
+    assert len(ex) == 1 and ex[0]["kind"] == "video" and ex[0]["remove"] == [str(b)]
+
+
+def test_nano_warning_and_alias(tmp_path, monkeypatch):
+    monkeypatch.setenv("MUSIC_MANAGER_BASE", str(tmp_path / "base"))
+    seen = []
+
+    def dl(url, fmt="mp3", **kw):
+        seen.append(fmt)
+        return {"ok": True, "log": "", "files": []}
+    r = sync.download_song(f"https://youtu.be/{vid(14)}", "webm", download=dl, state_dir=tmp_path / "st", music=FakeMusic())
+    assert any("nano" in w for w in r["warnings"]) and seen == ["webm"]
+    sync.download_song(f"https://youtu.be/{vid(14)}", "aac", download=dl, state_dir=tmp_path / "st", music=FakeMusic())
+    assert seen[-1] == "m4a"
+    with pytest.raises(ValueError):
+        sync.download_song(f"https://youtu.be/{vid(14)}", "avi", download=dl, state_dir=tmp_path / "st")
+    with pytest.raises(ValueError):
+        sync.sync_likes(fmt="mp4", fetch=lambda: [], state_dir=tmp_path / "st")
+
+
+def test_downloader_passes_max_height_only_for_video(monkeypatch):
+    monkeypatch.setenv("MUSIC_MANAGER_BIN", "/bin/music")
+    cmds = []
+
+    def fake(cmd, **kw):
+        cmds.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+    downloader.download("http://u", "mp4", run=fake, max_height=480)
+    downloader.download("http://u", "mp3", run=fake, max_height=480)
+    assert "--max-height" in cmds[0] and "--max-height" not in cmds[1]
+
+
+@pytest.mark.parametrize("fmt,codec", [("flac", ["-c:a", "flac"]), ("ogg", ["-c:a", "libvorbis"]), ("opus", ["-c:a", "libopus"]),
+                                       ("m4a", ["-c:a", "aac"])])
+def test_tags_written_for_other_audio_formats(tmp_path, fmt, codec):
+    p = tmp_path / f"t.{fmt}"
+    subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "sine=duration=1", *codec, str(p)], check=True)
+    assert tags.write_tags(str(p), "Pop", "Chill") is True
+    import mutagen
+    f = mutagen.File(p)
+    got = f.get("genre") or f.get("\xa9gen")
+    assert [str(x) for x in got] == ["Pop"]

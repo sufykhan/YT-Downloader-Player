@@ -16,15 +16,18 @@ def clean_artist(s: str | None) -> str:
     return s[:-8].strip() if s.endswith(" - Topic") else s  # YouTube auto-channels: "Artist - Topic"
 
 
-def download(url: str, fmt: str = "mp3", folder: str = config.STAGING_FOLDER, run=subprocess.run) -> dict:
-    """Returns {"ok", "files": [{id,title,artist,album,path}], "log"}. Never raises on a failed download."""
-    if fmt == "aac":
-        fmt = "m4a"
+def download(url: str, fmt: str = "mp3", folder: str = config.STAGING_FOLDER, run=subprocess.run,
+             max_height: int | None = None) -> dict:
+    """Returns {"ok", "files": [{id,title,artist,album,path}], "log", "nano_ok"}. Never raises on a failed download."""
+    fmt = config.ALIASES.get(fmt.lower(), fmt.lower())
     if fmt not in config.FORMATS:
         raise ValueError(f"format must be one of {config.FORMATS}")
     with tempfile.TemporaryDirectory() as td:
         manifest = Path(td) / "manifest.jsonl"
-        cmd = [config.music_bin(), "dl", "--format", fmt, "--manifest", str(manifest), "--no-index", url, folder]
+        cmd = [config.music_bin(), "dl", "--format", fmt, "--manifest", str(manifest), "--no-index"]
+        if max_height and config.kind_of(fmt) == "video":
+            cmd += ["--max-height", str(int(max_height))]
+        cmd += [url, folder]
         try:
             p = run(cmd, capture_output=True, text=True, timeout=TIMEOUT)
             rc, out = p.returncode, (p.stdout or "") + (p.stderr or "")
@@ -44,7 +47,7 @@ def download(url: str, fmt: str = "mp3", folder: str = config.STAGING_FOLDER, ru
                     "path": m.get("filepath"),
                 })
     files = [f for f in files if f["path"] and Path(f["path"]).exists()]
-    return {"ok": rc == 0 and bool(files), "files": files, "log": out[-1500:]}
+    return {"ok": rc == 0 and bool(files), "files": files, "log": out[-1500:], "nano_ok": fmt in config.NANO_FORMATS}
 
 
 def reindex(run=subprocess.run) -> None:

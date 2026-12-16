@@ -10,7 +10,17 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 LIKES_URL = "https://music.youtube.com/playlist?list=LM"  # YouTube Music "Your Likes"
 STAGING_FOLDER = "YT Music Likes"   # sub-folder of the downloader's BASE_DIR
 PLAYLIST_FOLDER = "YT Likes"        # folder playlist inside the Music app
-FORMATS = ("mp3", "m4a", "alac", "wav")  # what the iPod nano 7 can play
+SONG_FORMATS = ("mp3", "m4a", "alac", "wav", "flac", "opus", "ogg")  # tagged, tracked, imported into Music
+OTHER_FORMATS = ("m4b", "mp4", "mkv", "webm")  # audiobook + video: downloaded and duplicate-checked only
+FORMATS = SONG_FORMATS + OTHER_FORMATS
+ALIASES = {"aac": "m4a", "vorbis": "ogg"}
+NANO_FORMATS = ("mp3", "m4a", "alac", "wav", "m4b", "mp4")  # the nano 7 can't play flac/opus/ogg/mkv/webm
+
+
+def kind_of(ext: str) -> str:
+    """'audio' | 'audiobook' | 'video' for a format or file extension (with or without the dot)."""
+    ext = ext.lower().lstrip(".")
+    return "video" if ext in ("mp4", "m4v", "mkv", "webm") else "audiobook" if ext == "m4b" else "audio"
 
 
 def music_bin() -> str:

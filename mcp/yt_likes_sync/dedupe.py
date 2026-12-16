@@ -15,8 +15,8 @@ from urllib.parse import parse_qs, urlparse
 
 from . import config
 
-AUDIO = {".mp3", ".m4a", ".wav", ".aac"}
-ID_RE = re.compile(r"\[([A-Za-z0-9_-]{11})\]\.(?:mp3|m4a|wav|aac)$", re.I)
+EXTS = ("mp3", "m4a", "m4b", "wav", "aac", "flac", "opus", "ogg", "mp4", "m4v", "mkv", "webm")
+ID_RE = re.compile(r"\[([A-Za-z0-9_-]{11})\]\.(" + "|".join(EXTS) + r")$", re.I)
 BARE_ID = re.compile(r"^[A-Za-z0-9_-]{11}$")
 
 
@@ -47,19 +47,20 @@ def scan_disk(base: Path | None = None) -> dict[str, list[Path]]:
         dirs[:] = [d for d in dirs if not _in_music_library(rel / d)]
         for f in files:
             m = ID_RE.search(f)
-            if m and Path(f).suffix.lower() in AUDIO:
+            if m:
                 found[m.group(1)].append(Path(root) / f)
     return found
 
 
-def have(st, vid: str, base: Path | None = None) -> list[str]:
-    """Paths of existing copies of this video (known to the sync state or just sitting on disk)."""
+def have(st, vid: str, base: Path | None = None, kind: str | None = None) -> list[str]:
+    """Paths of existing copies of this video (known to the sync state or just sitting on disk).
+    kind ('audio'|'audiobook'|'video') limits it: owning the mp3 doesn't mean you have the video."""
     paths = []
     t = st.tracks.get(vid)
     if t and t.get("path") and Path(t["path"]).exists():
         paths.append(t["path"])
     paths += [str(p) for p in scan_disk(base).get(vid, []) if str(p) not in paths]
-    return paths
+    return [p for p in paths if not kind or config.kind_of(Path(p).suffix) == kind]
 
 
 def norm_text(s: str) -> str:
@@ -83,13 +84,14 @@ def possible_duplicates(st) -> list[dict]:
 def find_duplicates(st, base: Path | None = None) -> dict:
     """exact: same video id stored more than once on disk (safe to clean). possible: needs your call."""
     exact = []
-    for vid, paths in scan_disk(base).items():
-        if len(paths) < 2:
-            continue
-        paths = sorted(paths)
-        known = (st.tracks.get(vid) or {}).get("path")
-        keep = next((p for p in paths if str(p) == known), paths[0])
-        exact.append({"id": vid, "keep": str(keep), "remove": [str(p) for p in paths if p != keep]})
+    for vid, all_paths in scan_disk(base).items():
+        for kind in ("audio", "audiobook", "video"):  # an mp3 and an mp4 of one song are not duplicates
+            paths = sorted(p for p in all_paths if config.kind_of(p.suffix) == kind)
+            if len(paths) < 2:
+                continue
+            known = (st.tracks.get(vid) or {}).get("path")
+            keep = next((p for p in paths if str(p) == known), paths[0])
+            exact.append({"id": vid, "kind": kind, "keep": str(keep), "remove": [str(p) for p in paths if p != keep]})
     return {"exact": exact, "possible": possible_duplicates(st)}
 
 
