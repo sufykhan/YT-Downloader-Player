@@ -33,3 +33,8 @@ def browser() -> str:
 
 def state_dir() -> Path:
     return Path(os.environ.get("YT_LIKES_STATE_DIR", Path.home() / ".local/share/music_manager/yt_likes"))
+
+
+def base_dir() -> Path:
+    """Where the downloader puts files (same default as lib/config.sh)."""
+    return Path(os.environ.get("MUSIC_MANAGER_BASE", Path.home() / "Music/Music"))

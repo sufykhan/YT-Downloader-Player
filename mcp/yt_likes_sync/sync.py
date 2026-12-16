@@ -1,7 +1,9 @@
 """Core operations behind the MCP tools (also driven by the CLI for scheduled runs)."""
 from __future__ import annotations
 
-from . import config, downloader, likes, playlists, state, tags
+from pathlib import Path
+
+from . import config, dedupe, downloader, likes, playlists, search, state, tags
 from .music_app import MusicApp
 
 MAX_PER_RUN = 100
@@ -10,6 +12,44 @@ MAX_PER_RUN = 100
 def _warn(msgs: list[str], text: str) -> None:
     if text not in msgs:
         msgs.append(text)
+
+
+def _ingest(st, e: dict, fmt: str, download, base=None) -> tuple[str, dict]:
+    """Get one song into state. Reuses a file already on disk instead of downloading it again.
+    Returns ("adopted" | "downloaded" | "failed", info)."""
+    existing = dedupe.have(st, e["id"], base)
+    if existing and e["id"] not in st.tracks:
+        path, f = existing[0], {"title": "", "artist": "", "album": ""}
+        kind = "adopted"
+    elif e["id"] in st.tracks:
+        return "adopted", st.tracks[e["id"]]
+    else:
+        res = (download or downloader.download)(likes.watch_url(e["id"]), fmt)
+        f = next((f for f in res["files"] if f["id"] == e["id"]), None) or (res["files"][0] if res["files"] else None)
+        if not res["ok"] or not f:
+            return "failed", {"id": e["id"], "title": e["title"], "log": res["log"][-300:]}
+        path, kind = f["path"], "downloaded"
+    st.tracks[e["id"]] = {
+        "id": e["id"], "title": f["title"] or e["title"], "artist": f["artist"] or e.get("artist", ""),
+        "album": f["album"], "path": path, "format": path.rsplit(".", 1)[-1].lower(), "music_pid": None,
+        "genre": "", "mood": "", "synced_at": state.now(),
+    }
+    return kind, st.tracks[e["id"]]
+
+
+def _import_pending(st, music, warnings) -> int:
+    imported = 0
+    pending = [t for t in st.tracks.values() if not t["music_pid"]]
+    if pending:
+        try:
+            for t, pid in zip(pending, music.import_files([t["path"] for t in pending])):
+                if pid:
+                    t["music_pid"] = pid
+                    imported += 1
+            st.save()
+        except RuntimeError as ex:
+            _warn(warnings, f"Saved but not imported into Music (will retry next run): {ex}")
+    return imported
 
 
 def sync_likes(*, dry_run=False, first_run_limit=40, fmt="mp3", import_to_music=True,
@@ -39,20 +79,14 @@ def sync_likes(*, dry_run=False, first_run_limit=40, fmt="mp3", import_to_music=
             return {"dry_run": True, "first_run": first, "would_download": preview,
                     "would_skip_as_older_baseline": len(baseline), "warnings": warnings}
 
-        downloaded, failed = [], []
+        downloaded, adopted, failed = [], [], []
         for e in reversed(window):  # oldest first, so "date added" follows like order
-            res = (download or downloader.download)(likes.watch_url(e["id"]), fmt)
-            f = next((f for f in res["files"] if f["id"] == e["id"]), None) or (res["files"][0] if res["files"] else None)
-            if not res["ok"] or not f:
-                failed.append({"id": e["id"], "title": e["title"], "log": res["log"][-300:]})
+            kind, info = _ingest(st, e, fmt, download)
+            if kind == "failed":
+                failed.append(info)
                 continue
-            st.tracks[e["id"]] = {
-                "id": e["id"], "title": f["title"] or e["title"], "artist": f["artist"] or e["artist"],
-                "album": f["album"], "path": f["path"], "format": fmt, "music_pid": None,
-                "genre": "", "mood": "", "synced_at": state.now(),
-            }
-            st.seen[e["id"]] = "downloaded"
-            downloaded.append(e["id"])
+            st.seen[e["id"]] = kind
+            (downloaded if kind == "downloaded" else adopted).append(e["id"])
             st.save()  # persist per track: a crash never re-downloads finished work
         if downloaded and download is None:
             downloader.reindex()
@@ -63,21 +97,11 @@ def sync_likes(*, dry_run=False, first_run_limit=40, fmt="mp3", import_to_music=
         st.data["last_run"] = state.now()
         st.save()
 
-        imported = 0
-        pending = [t for t in st.tracks.values() if not t["music_pid"]]
-        if import_to_music and pending:
-            try:
-                for t, pid in zip(pending, music.import_files([t["path"] for t in pending])):
-                    if pid:
-                        t["music_pid"] = pid
-                        imported += 1
-                st.save()
-            except RuntimeError as ex:
-                _warn(warnings, f"Downloaded but not imported into Music (will retry next run): {ex}")
+        imported = _import_pending(st, music, warnings) if import_to_music else 0
         return {
             "first_run": first, "downloaded": [{"id": i, "title": st.tracks[i]["title"], "artist": st.tracks[i]["artist"]}
                                               for i in downloaded],
-            "failed": failed, "imported_to_music": imported,
+            "already_on_disk_adopted": len(adopted), "failed": failed, "imported_to_music": imported,
             "skipped_older_baseline": len(baseline),
             "untagged_tracks": sum(1 for t in st.tracks.values() if not (t["genre"] and t["mood"])),
             "warnings": warnings,
@@ -164,3 +188,53 @@ def status(state_dir=None) -> dict:
                 "tracks": len(t), "untagged": sum(1 for x in t if not (x["genre"] and x["mood"])),
                 "not_in_music_app": sum(1 for x in t if not x["music_pid"]),
                 "handled_likes": len(st.seen)}
+
+
+def download_song(url: str, fmt="mp3", force=False, import_to_music=True, music: MusicApp | None = None,
+                  download=None, state_dir=None, base=None) -> dict:
+    """One URL. A single video is duplicate-checked, downloaded, registered (taggable) and imported;
+    a playlist URL is just handed to the downloader."""
+    vid = dedupe.video_id(url)
+    if not vid:
+        res = (download or downloader.download)(url, fmt)
+        return {"ok": res["ok"], "files": [f["path"] for f in res["files"]], "log": res["log"],
+                "note": "Playlist/other URL: downloaded as-is, not duplicate-checked or imported."}
+    music = music or MusicApp()
+    with state.locked(state_dir) as st:
+        warnings: list[str] = []
+        if not force:
+            have = dedupe.have(st, vid, base)
+            if have:
+                return {"ok": True, "skipped": "already downloaded", "paths": have,
+                        "in_music_app": bool((st.tracks.get(vid) or {}).get("music_pid")),
+                        "hint": "Pass force=true to download again."}
+        e = {"id": vid, "title": "", "artist": ""}
+        if force:
+            st.tracks.pop(vid, None)
+        kind, info = _ingest(st, e, fmt, download, base if not force else Path("/nonexistent"))
+        if kind == "failed":
+            return {"ok": False, "log": info["log"]}
+        st.seen[vid] = "manual"  # so a later likes sync won't fetch it again
+        st.save()
+        imported = _import_pending(st, music, warnings) if import_to_music else 0
+        t = st.tracks[vid]
+        near = [x["id"] for x in dedupe.possible_duplicates(st) if vid in x["ids"]]
+        if near:
+            _warn(warnings, "Same title+artist already exists under another video id; run find_duplicates.")
+        return {"ok": True, "downloaded": {"id": vid, "title": t["title"], "artist": t["artist"], "path": t["path"]},
+                "imported_to_music": imported, "needs_tags": True, "warnings": warnings}
+
+
+def search_songs(query: str, limit=8, state_dir=None, **kw) -> dict:
+    with state.locked(state_dir) as st:
+        return search.search_songs(query, st, limit, **kw)
+
+
+def find_duplicates(state_dir=None, base=None) -> dict:
+    with state.locked(state_dir) as st:
+        return dedupe.find_duplicates(st, base)
+
+
+def remove_duplicates(dry_run=True, state_dir=None, base=None, trash=None) -> dict:
+    with state.locked(state_dir) as st:
+        return dedupe.remove_duplicates(st, base, dry_run, trash)

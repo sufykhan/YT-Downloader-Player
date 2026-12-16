@@ -19,7 +19,9 @@ give it **Full Disk Access**. Set `MUSIC_MANAGER_BROWSER=chrome` (etc.) in the s
 ## Tools
 | Tool | What it does |
 |---|---|
-| `download_url(url, format)` | Sends URL + format (mp3/m4a/alac/wav) to `music dl`. |
+| `search_songs(query)` | Fuzzy search of your likes first, then YouTube Music; returns links, flags songs you already have. Claude retries with a romanized spelling if a Devanagari query finds nothing. |
+| `download_url(url, format, force)` | Sends URL + format (mp3/m4a/alac/wav) to `music dl`, **after checking you don't already have it** (by video id: this connector's records plus any `[id]` file under your music folder, including ones from plain `music dl`). New songs are imported into Music and ready to tag. |
+| `find_duplicates` / `remove_duplicates` | Exact = same video stored twice (extra copies go to the Trash; preview first, `dry_run` by default). Possible = same title+artist under different videos, reported only. The Music app's own library files are never touched. |
 | `sync_likes(dry_run, first_run_limit, format)` | Downloads new likes, imports them into Music. |
 | `untagged_tracks` / `tag_tracks` | Claude picks genre + mood per song; written to the files (Genre, Grouping) and the Music app. |
 | `build_playlists` | Regular playlists `Mood - X`, `Genre - X`, `Artist - X` in the Music folder **YT Likes**. |
