@@ -5,7 +5,8 @@
 #   --format     audio: mp3 (default) m4a alac wav flac opus ogg   (aac = m4a)
 #                audiobook: m4b      video: mp4 mkv webm
 #                iPod nano 7 plays mp3, m4a, alac, wav, m4b and H.264 mp4; flac/opus/ogg/mkv/webm will not play on it.
-#   --max-height video only: cap the resolution, e.g. 480 (smaller files, better for the nano's tiny screen)
+#   --max-height video only: cap the resolution, e.g. 360 (mp4 defaults to 480)
+#                mp4 is always fitted to the iPod nano 7 limits (720x576, 30 fps) by ipod_fit.sh
 #   --manifest   append one JSON line per finished file: {id,title,artist,album,uploader,filepath}
 #   --no-index   skip the index rebuild (callers doing many downloads rebuild once at the end)
 #
@@ -63,6 +64,11 @@ dl_cmd() {
     audiobook)  # an m4b is an m4a with the audiobook extension; renamed after download
       args+=(-x --audio-format m4a --audio-quality 0 --embed-chapters) ;;
     video)
+      if [ "$FORMAT" = "mp4" ]; then
+        _require ffmpeg || return 1
+        MAXH="${MAXH:-480}"
+        args+=(--exec "after_move:bash $(printf '%q' "$(dirname "${BASH_SOURCE[0]}")/ipod_fit.sh") {}")
+      fi
       local H=""; [ -n "$MAXH" ] && H="[height<=?$MAXH]"
       local FB=""; [ -n "$MAXH" ] && FB="/wv*+wa/w"   # nothing under the cap: take the smallest, don't fail
       case "$FORMAT" in

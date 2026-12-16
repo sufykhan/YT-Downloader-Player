@@ -1,5 +1,6 @@
 import json
 import random
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -316,7 +317,7 @@ def test_downloader_passes_max_height_only_for_video(monkeypatch):
     assert "--max-height" in cmds[0] and "--max-height" not in cmds[1]
 
 
-@pytest.mark.parametrize("fmt,codec", [("flac", ["-c:a", "flac"]), ("ogg", ["-c:a", "libvorbis"]), ("opus", ["-c:a", "libopus"]),
+@pytest.mark.parametrize("fmt,codec", [("flac", ["-c:a", "flac"]), ("ogg", ["-c:a", "vorbis", "-strict", "-2", "-ac", "2"]), ("opus", ["-c:a", "libopus"]),
                                        ("m4a", ["-c:a", "aac"])])
 def test_tags_written_for_other_audio_formats(tmp_path, fmt, codec):
     p = tmp_path / f"t.{fmt}"
@@ -326,3 +327,18 @@ def test_tags_written_for_other_audio_formats(tmp_path, fmt, codec):
     f = mutagen.File(p)
     got = f.get("genre") or f.get("\xa9gen")
     assert [str(x) for x in got] == ["Pop"]
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="needs ffmpeg")
+def test_ipod_fit_shrinks_large_video_and_removes_unconvertible(tmp_path):
+    script = Path(__file__).resolve().parents[2] / "lib" / "ipod_fit.sh"
+    big = tmp_path / "It's big [x].mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=size=1280x720:rate=60:duration=1",
+                    "-pix_fmt", "yuv420p", str(big)], check=True)
+    subprocess.run(["bash", str(script), str(big)], check=True)
+    out = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+                          "stream=width,height,r_frame_rate", "-of", "csv=p=0", str(big)],
+                         capture_output=True, text=True, check=True).stdout.strip()
+    assert out == "720,406,30/1"
+    bad = tmp_path / "bad.mp4"; bad.write_text("not a video")
+    assert subprocess.run(["bash", str(script), str(bad)]).returncode != 0 and not bad.exists()
