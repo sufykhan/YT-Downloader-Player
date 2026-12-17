@@ -70,13 +70,15 @@ def remove_duplicates(dry_run: bool = True) -> dict:
 
 @mcp.tool()
 def sync_likes(dry_run: bool = False, first_run_limit: int = 40, format: str = "mp3",
-               import_to_music: bool = True) -> dict:
+               import_to_music: bool = True, recent: int = 0) -> dict:
     """Download newly liked YouTube Music songs and import them into the Music app.
     First ever run: only the newest `first_run_limit` likes (YouTube exposes no like dates, so '30 days'
     can't be computed; pick a number matching ~30 days of liking, preview with dry_run). Everything older
-    is recorded as already handled. Later runs: only likes not seen before."""
+    is recorded as already handled. Later runs: only likes not seen before.
+    `recent`=N also re-fetches any of the newest N likes that were marked handled without being
+    downloaded; likes already in the library are left alone."""
     return sync.sync_likes(dry_run=dry_run, first_run_limit=first_run_limit, fmt=format,
-                           import_to_music=import_to_music)
+                           import_to_music=import_to_music, recent=recent)
 
 
 @mcp.tool()

@@ -53,7 +53,7 @@ def _import_pending(st, music, warnings) -> int:
     return imported
 
 
-def sync_likes(*, dry_run=False, first_run_limit=40, fmt="mp3", import_to_music=True,
+def sync_likes(*, dry_run=False, first_run_limit=40, fmt="mp3", import_to_music=True, recent=0,
                max_per_run=MAX_PER_RUN, music: MusicApp | None = None, fetch=None,
                download=None, state_dir=None) -> dict:
     fmt = config.ALIASES.get(fmt.lower(), fmt.lower())
@@ -67,7 +67,10 @@ def sync_likes(*, dry_run=False, first_run_limit=40, fmt="mp3", import_to_music=
             raise RuntimeError("YouTube Music returned no liked songs; refusing to continue "
                                "(check the browser login) so nothing is marked as handled.")
         first = not st.data["first_run_done"]
-        unseen = [e for e in entries if e["id"] not in st.seen]
+        # recent=N: the newest N likes that were marked handled (e.g. as older baseline) but never
+        # downloaded are treated as unseen again. Likes that are in the library stay handled.
+        redo = {e["id"] for e in entries[:recent] if e["id"] in st.seen and e["id"] not in st.tracks}
+        unseen = [e for e in entries if e["id"] not in st.seen or e["id"] in redo]
         if first:
             # YouTube exposes no like timestamps, so "last 30 days" can't be computed exactly.
             # The first run takes the newest N likes; everything older is recorded as baseline.
@@ -83,6 +86,8 @@ def sync_likes(*, dry_run=False, first_run_limit=40, fmt="mp3", import_to_music=
             return {"dry_run": True, "first_run": first, "would_download": preview,
                     "would_skip_as_older_baseline": len(baseline), "warnings": warnings}
 
+        for i in redo:
+            del st.seen[i]
         downloaded, adopted, failed = [], [], []
         for e in reversed(window):  # oldest first, so "date added" follows like order
             kind, info = _ingest(st, e, fmt, download)

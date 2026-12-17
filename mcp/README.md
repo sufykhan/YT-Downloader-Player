@@ -14,7 +14,7 @@ Claude Desktop: add to `claude_desktop_config.json`
   "cwd": "<repo>/mcp"}}}
 ```
 macOS prompts: allow the app running the server to **control Music** (Automation) and, for Safari cookies,
-give it **Full Disk Access**. Set `MUSIC_MANAGER_BROWSER=chrome` (etc.) in the server `env` if you aren't on Safari.
+give it **Full Disk Access**. Chrome is the default; set `MUSIC_MANAGER_BROWSER` (e.g. `safari`) in the server `env` to use another browser.
 
 ## Tools
 | Tool | What it does |

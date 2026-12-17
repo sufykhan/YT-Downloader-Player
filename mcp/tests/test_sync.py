@@ -55,6 +55,16 @@ def test_first_run_takes_newest_n_then_only_new(env):
     assert [d["id"] for d in run(env)["downloaded"]] == ["new1"]  # only the new like
 
 
+def test_recent_refetches_unfetched_likes_but_keeps_downloaded_ones(env):
+    r = run(env, first_run_limit=3)                              # v2 v1 v0 downloaded, v3.. baseline
+    assert run(env)["downloaded"] == []                          # without `recent` v3 stays skipped
+    preview = run(env, dry_run=True, recent=5)
+    assert [d["id"] for d in preview["would_download"]] == ["v3", "v4"]
+    assert run(env)["downloaded"] == []                          # dry run changed nothing
+    assert [d["id"] for d in run(env, recent=5)["downloaded"]] == ["v4", "v3"]
+    assert run(env, recent=5)["downloaded"] == []                # now all handled
+
+
 def test_dry_run_changes_nothing(env):
     r = run(env, dry_run=True, first_run_limit=2)
     assert len(r["would_download"]) == 2 and not env[2].imported
