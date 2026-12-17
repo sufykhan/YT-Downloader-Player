@@ -39,7 +39,7 @@ def music_bin() -> str:
 
 
 def browser() -> str:
-    return os.environ.get("MUSIC_MANAGER_BROWSER", "safari")
+    return os.environ.get("MUSIC_MANAGER_BROWSER", "chrome")
 
 
 def state_dir() -> Path:
